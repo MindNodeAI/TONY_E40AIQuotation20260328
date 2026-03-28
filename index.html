@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TONY 老師專屬 - AI 智能報價系統</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 FontAwesome 圖示 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- 引入 html2pdf.js 供 PDF 匯出使用 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#1e3a8a', // 深藍色企業感
+                        secondary: '#f59e0b',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* A4 預覽區樣式 */
+        .a4-preview {
+            width: 100%;
+            max-width: 210mm;
+            min-height: 295mm; /* 微調高度以吸收瀏覽器渲染公差，防止產生空白溢出頁 */
+            background: white;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+            margin: 0 auto;
+            padding: 15mm 20mm; /* 縮減上下留白，保留左右寬度 */
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            color: #333;
+            box-sizing: border-box; /* 確保 padding 包含在總高度內 */
+            overflow: hidden; /* 隱藏任何可能撐開畫布的隱形溢出元素 */
+        }
+        /* Word 匯出用的隱藏樣式定義 */
+        @media print {
+            body * { visibility: hidden; }
+            #preview-content, #preview-content * { visibility: visible; }
+            #preview-content { position: absolute; left: 0; top: 0; width: 100%; }
+        }
+        /* 自訂捲軸 */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen flex flex-col font-sans">
+
+    <!-- 頂部導覽與 API Key 輸入區 -->
+    <div class="bg-slate-800 text-white p-4 shadow-md sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-4 w-full lg:w-auto justify-between lg:justify-start">
+                <div class="flex items-center gap-3">
+                    <i class="fa-solid fa-robot text-2xl text-secondary"></i>
+                    <div>
+                        <h1 class="text-lg font-bold tracking-wider">AI 智能商務報價系統</h1>
+                        <p class="text-xs text-slate-300">輸入 Gemini API Key 以啟用智能生成</p>
+                    </div>
+                </div>
+                <!-- 顧問簡介與功能按鈕 -->
+                <div class="flex items-center gap-2 lg:ml-4">
+                    <button onclick="saveQuoteLocally()" class="bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white text-sm px-4 py-2 rounded-full transition flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-floppy-disk"></i> <span class="hidden sm:inline">儲存</span>
+                    </button>
+                    <button onclick="toggleHistoryModal(true)" class="bg-slate-600 hover:bg-slate-500 border border-slate-500 text-white text-sm px-4 py-2 rounded-full transition flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-folder-open"></i> <span class="hidden sm:inline">紀錄</span>
+                    </button>
+                    <button onclick="toggleBioModal(true)" class="bg-slate-700 hover:bg-slate-600 border border-slate-500 text-white text-sm px-4 py-2 rounded-full transition flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-user-tie"></i> <span class="hidden sm:inline">TONY 簡介</span>
+                    </button>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 w-full lg:w-auto">
+                <input type="password" id="apiKeyInput" placeholder="輸入您的 Gemini API Key..." 
+                    class="px-3 py-2 rounded text-slate-900 w-full lg:w-64 focus:outline-none focus:ring-2 focus:ring-secondary text-sm">
+                <button onclick="saveApiKey()" class="bg-secondary hover:bg-yellow-600 text-white px-4 py-2 rounded transition font-medium whitespace-nowrap text-sm">
+                    儲存金鑰
+                </button>
+                <a href="https://aistudio.google.com/app/apikey" target="_blank" class="text-xs text-blue-300 hover:text-blue-200 underline whitespace-nowrap ml-2 hidden sm:inline">
+                    申請 API Key
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- 系統狀態提示 -->
+    <div id="toast" class="fixed top-24 right-5 transform transition-transform duration-300 translate-x-full bg-green-500 text-white px-6 py-3 rounded shadow-lg z-50 flex items-center gap-2">
+        <i class="fa-solid fa-circle-check"></i> <span id="toastMsg">訊息提示</span>
+    </div>
+
+    <!-- TONY 顧問簡介 Modal -->
+    <div id="bioModal" class="fixed inset-0 bg-black/60 z-50 hidden flex items-center justify-center p-4 opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto transform scale-95 transition-transform duration-300" id="bioModalContent">
+            <div class="sticky top-0 bg-white border-b px-6 py-4 flex justify-between items-center z-10 rounded-t-2xl">
+                <h2 class="text-xl font-bold text-primary"><i class="fa-solid fa-id-card mr-2"></i>專案顧問團隊介紹</h2>
+                <button onclick="toggleBioModal(false)" class="text-slate-400 hover:text-slate-600 text-2xl">&times;</button>
+            </div>
+            <div class="p-8">
+                <div class="flex flex-col md:flex-row gap-8">
+                    <div class="w-full md:w-1/3 text-center">
+                        <img src="https://i.postimg.cc/Gh8Zt7SX/S_56844323.jpg" alt="TONY 老師" class="w-40 h-40 object-cover rounded-xl shadow-md mx-auto mb-4 border-4 border-slate-50">
+                        <h3 class="text-2xl font-bold text-slate-800">TONY 楊文澤</h3>
+                        <p class="text-secondary font-bold text-sm mt-1">資深數位行銷科技顧問</p>
+                        <p class="text-secondary font-bold text-sm">生成式 AI 創作者</p>
+                        <p class="text-secondary font-bold text-sm">創業導師</p>
+                    </div>
+                    <div class="w-full md:w-2/3 space-y-6 text-sm text-slate-700">
+                        <div>
+                            <h4 class="text-primary font-bold border-b-2 border-primary/20 pb-1 mb-2 inline-block">現職 Current</h4>
+                            <ul class="list-disc list-inside space-y-1 ml-2 marker:text-primary">
+                                <li>龍華科大 數位行銷講師</li>
+                                <li>智策慧 品牌行銷科技顧問</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="text-primary font-bold border-b-2 border-primary/20 pb-1 mb-2 inline-block">經歷 Experience</h4>
+                            <ul class="list-disc list-inside space-y-1 ml-2 marker:text-primary">
+                                <li>脈動心聯股份有限公司 創辦人暨執行長</li>
+                                <li>宏碁集團建碁 AOPEN 整合營銷處處長 / 全球品牌行銷總監 / 企業發言人</li>
+                                <li>台灣數位看板多媒體聯盟 (DSMA) 副會長</li>
+                            </ul>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <h4 class="text-primary font-bold border-b-2 border-primary/20 pb-1 mb-2 inline-block">專家經歷</h4>
+                                <ul class="list-disc list-inside space-y-1 ml-2 marker:text-primary text-xs leading-relaxed">
+                                    <li>CPC 生產力中心 經營管理顧問師班 講師</li>
+                                    <li>台大/長榮/北科大/政大/世新 EMBA 業師</li>
+                                    <li>2021/2024/2025 T大使與產業尖兵 講師</li>
+                                    <li>2025 新光人壽 AI 工具應用 企業內訓講師</li>
+                                </ul>
+                            </div>
+                            <div>
+                                <h4 class="text-primary font-bold border-b-2 border-primary/20 pb-1 mb-2 inline-block">學歷 Education</h4>
+                                <ul class="list-disc list-inside space-y-1 ml-2 marker:text-primary text-xs leading-relaxed">
+                                    <li>台大 EMBA 商學組</li>
+                                    <li>美國 Arizona State University 互動多媒體設計</li>
+                                    <li>北科大 工業設計</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 歷史紀錄 Modal -->
+    <div id="historyModal" class="fixed inset-0 bg-black/60 z-50 hidden flex items-center justify-center p-4 opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col transform scale-95 transition-transform duration-300" id="historyModalContent">
+            <div class="bg-white border-b px-6 py-4 flex justify-between items-center rounded-t-2xl flex-shrink-0">
+                <h2 class="text-xl font-bold text-primary"><i class="fa-solid fa-folder-open mr-2"></i>歷史報價單紀錄</h2>
+                <button onclick="toggleHistoryModal(false)" class="text-slate-400 hover:text-slate-600 text-2xl">&times;</button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-grow bg-slate-50">
+                <div id="historyList" class="space-y-3">
+                    <!-- 歷史紀錄列表動態生成 -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 主要內容區 -->
+    <main class="flex-grow max-w-[1400px] mx-auto w-full p-4 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- 左側：編輯表單區 (佔 4 欄) -->
+        <div class="lg:col-span-5 xl:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 p-5 h-fit lg:sticky lg:top-24 max-h-[calc(100vh-8rem)] overflow-y-auto">
+            <h2 class="text-xl font-bold text-primary mb-4 border-b pb-2"><i class="fa-solid fa-pen-to-square mr-2"></i>報價單編輯設定</h2>
+            
+            <!-- 區塊 1：我方企業資訊 -->
+            <div class="bg-slate-50 p-4 rounded-lg border border-slate-100 mb-5">
+                <h3 class="text-sm font-bold text-slate-800 mb-3"><i class="fa-solid fa-building mr-2 text-slate-500"></i>我方資訊</h3>
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">企業名稱 (發布方)</label>
+                        <input type="text" id="myCompany" value="TONY STUDIO" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">品牌標語 (Slogan)</label>
+                        <input type="text" id="mySlogan" value="企業數位轉型與生成式 AI 應用服務" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">官方聯絡資訊</label>
+                        <input type="text" id="myContact" value="mindnodeai@gmail.com | 0958365668" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">企業 LOGO 圖片網址</label>
+                        <input type="text" id="myLogoUrl" value="https://i.postimg.cc/pXBKwVhV/透明底直.png" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                    </div>
+                </div>
+
+                <!-- 新增：業務負責人資訊 -->
+                <div class="mt-4 pt-4 border-t border-slate-200">
+                    <h4 class="text-xs font-bold text-slate-800 mb-3"><i class="fa-solid fa-user-tie mr-2 text-slate-500"></i>專案業務負責人</h4>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">姓名</label>
+                            <input type="text" id="repName" value="TONY 楊文澤" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">職稱</label>
+                            <input type="text" id="repTitle" value="資深顧問" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">聯絡電話</label>
+                            <input type="text" id="repPhone" value="0958365668" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Email</label>
+                            <input type="email" id="repEmail" value="mindnodeai@gmail.com" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 區塊 2：報價單基本資訊 -->
+            <div class="space-y-3 mb-5">
+                <h3 class="text-sm font-bold text-slate-800 mb-2 border-b border-slate-100 pb-1"><i class="fa-solid fa-file-invoice mr-2 text-slate-500"></i>單據資訊</h3>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">專案名稱</label>
+                    <input type="text" id="projectName" placeholder="例如：2026 AI 轉型企業內訓工作坊" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">報價單號</label>
+                        <input type="text" id="quoteNo" value="Q-20260328-001" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">報價日期</label>
+                        <input type="date" id="quoteDate" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 區塊 3：客戶資料 -->
+            <div class="bg-blue-50/50 p-4 rounded-lg border border-blue-100 mb-5">
+                <h3 class="text-sm font-bold text-slate-800 mb-3"><i class="fa-solid fa-address-book mr-2 text-slate-500"></i>客戶資料</h3>
+                <div class="space-y-3">
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="col-span-2">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">客戶名稱 (公司抬頭)</label>
+                            <input type="text" id="clientName" placeholder="例如：台灣大哥大股份有限公司" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">統一編號</label>
+                            <input type="text" id="clientTaxId" placeholder="例如：12345678" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">聯絡人姓名</label>
+                            <input type="text" id="clientContact" placeholder="例如：王小明 經理" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div class="col-span-2">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">公司地址</label>
+                            <input type="text" id="clientAddress" placeholder="輸入公司登記地址..." class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">聯絡人電話</label>
+                            <input type="text" id="clientPhone" placeholder="02-23456789" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">聯絡人 Email</label>
+                            <input type="email" id="clientEmail" placeholder="email@example.com" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 區塊 4：AI 輔助區 -->
+            <div class="bg-indigo-50 border border-indigo-100 rounded-lg p-4 mb-5 shadow-inner">
+                <h3 class="text-sm text-indigo-800 font-bold mb-2"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>AI 智能生成與修正明細</h3>
+                <textarea id="aiPrompt" rows="2" class="w-full border border-indigo-200 rounded p-2 text-sm focus:ring-2 focus:ring-indigo-400 mb-2" placeholder="全新生成：幫我規劃兩天的 AI 企業內訓...&#10;後續修正：請幫我把講師費打九折、新增交通費 3000 元..."></textarea>
+                <button onclick="generateAIItems()" id="aiBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 rounded transition flex justify-center items-center gap-2 text-sm shadow-sm">
+                    <span>AI 生成 / 修正明細</span>
+                </button>
+            </div>
+
+            <!-- 區塊 5：報價項目清單 -->
+            <div class="mb-3 flex justify-between items-end">
+                <h3 class="text-sm font-bold text-slate-800"><i class="fa-solid fa-list mr-2 text-slate-500"></i>報價明細編輯</h3>
+                <button onclick="addItem()" class="text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded shadow-sm">
+                    <i class="fa-solid fa-plus mr-1"></i>新增一列
+                </button>
+            </div>
+            
+            <div id="itemsContainer" class="space-y-3 mb-5 border-l-2 border-slate-200 pl-3">
+                <!-- 動態項目將在此生成 -->
+            </div>
+
+            <!-- 區塊 6：金額調整設定 -->
+            <div class="bg-orange-50 p-4 rounded-lg border border-orange-100 mb-5">
+                <h3 class="text-sm font-bold text-slate-800 mb-3"><i class="fa-solid fa-calculator mr-2 text-slate-500"></i>金額與稅金計算</h3>
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">特別金額 (折扣請輸入負數，加給請輸入正數)</label>
+                        <div class="flex items-center gap-2">
+                            <span class="text-slate-500 font-medium">NT$</span>
+                            <input type="number" id="specialAmount" value="0" placeholder="-5000" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 mt-2">
+                        <input type="checkbox" id="includeTax" checked class="rounded text-primary focus:ring-primary" onchange="updatePreview()">
+                        <label for="includeTax" class="text-sm text-slate-700 font-medium cursor-pointer">外加 5% 營業稅 (勾選以計算稅金)</label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 區塊 7：備註條款 -->
+            <div>
+                <h3 class="text-sm font-bold text-slate-800 mb-2"><i class="fa-solid fa-clipboard-list mr-2 text-slate-500"></i>交易條件與備註</h3>
+                <textarea id="terms" rows="4" class="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-primary focus:border-transparent" oninput="updatePreview()">1. 本報價單自開立起 30 日內有效。
+2. 確認報價後，請先支付 50% 訂金，尾款於專案結案/課程結束後 10 日內匯款。
+3. 匯款手續費由匯款方負擔。
+4. 若有其他客製化需求，將另行評估報價。</textarea>
+            </div>
+        </div>
+
+        <!-- 右側：預覽與匯出區 (佔 8 欄) -->
+        <div class="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
+            <div class="flex flex-wrap justify-between items-center bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                <h2 class="text-lg font-bold text-slate-800"><i class="fa-regular fa-file-word mr-2 text-blue-600"></i>商務報價單預覽區</h2>
+                <div class="flex gap-2">
+                    <button onclick="exportToPDF()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium shadow transition flex items-center gap-2 text-sm">
+                        <i class="fa-solid fa-file-pdf"></i> 匯出 PDF
+                    </button>
+                    <button onclick="exportToWord()" class="bg-primary hover:bg-blue-800 text-white px-4 py-2 rounded-lg font-medium shadow transition flex items-center gap-2 text-sm">
+                        <i class="fa-solid fa-file-word"></i> 匯出 Word
+                    </button>
+                </div>
+            </div>
+
+            <!-- A4 模擬畫布 -->
+            <div class="overflow-x-auto bg-slate-300 p-4 lg:p-8 rounded-xl flex justify-center flex-grow">
+                <div class="a4-preview relative" id="preview-content">
+                    
+                    <!-- 預覽：表頭資訊 (高端企業信紙排版) -->
+                    <table style="width: 100%; border-bottom: 4px solid #1e3a8a; margin-bottom: 15px; padding-bottom: 10px;">
+                        <tr>
+                            <td style="vertical-align: middle; width: 60%; padding-right: 20px;">
+                                <h1 id="prevMyCompany" style="font-size: 34px; font-weight: 900; color: #1e3a8a; margin: 0; letter-spacing: 2px;">TONY STUDIO</h1>
+                                <p id="prevMySlogan" style="font-size: 14px; font-weight: bold; color: #334155; margin: 4px 0 4px 0; letter-spacing: 1px;">企業數位轉型與生成式 AI 應用服務</p>
+                                <p id="prevMyContact" style="font-size: 12px; color: #64748b; margin: 0; letter-spacing: 0.5px;">mindnodeai@gmail.com | 0958365668</p>
+                            </td>
+                            <td style="text-align: right; vertical-align: middle; width: 40%;">
+                                <img id="prevMyLogo" src="https://i.postimg.cc/pXBKwVhV/透明底直.png" alt="Company Logo" style="max-height: 110px; max-width: 100%; object-fit: contain;">
+                            </td>
+                        </tr>
+                    </table>
+
+                    <h2 style="text-align: center; font-size: 22px; font-weight: bold; letter-spacing: 10px; margin-bottom: 15px; color: #333;">報 價 單</h2>
+
+                    <!-- 預覽：單據與客戶資訊 (雙欄式排版美學升級) -->
+                    <table style="width: 100%; margin-bottom: 15px; font-size: 13px; border-collapse: collapse; line-height: 1.5;">
+                        <tr>
+                            <td colspan="2" style="font-size: 15px; font-weight: bold; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 6px;">
+                                <span style="color: #64748b; font-weight: normal; margin-right: 5px;">專案名稱 Project ｜</span> <span id="prevProjectName" style="color: #1e3a8a;">尚未輸入</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <!-- 左側：客戶資料 -->
+                            <td style="width: 55%; vertical-align: top; padding-top: 10px; padding-right: 15px;">
+                                <table style="width: 100%; border-collapse: collapse;">
+                                    <tr><td style="width: 85px; color: #64748b; padding-bottom: 4px;">客戶名稱：</td><td style="padding-bottom: 4px;"><strong id="prevClientName" style="color: #1e293b; font-size: 14px;">尚未輸入</strong></td></tr>
+                                    <tr><td style="color: #64748b; padding-bottom: 2px;">統一編號：</td><td id="prevClientTaxId" style="color: #334155; padding-bottom: 2px;">-</td></tr>
+                                    <tr><td style="color: #64748b; padding-bottom: 2px;">公司地址：</td><td id="prevClientAddress" style="color: #334155; padding-bottom: 2px;">-</td></tr>
+                                    <tr><td style="color: #64748b; padding-bottom: 2px;">聯絡窗口：</td><td id="prevClientContact" style="color: #334155; padding-bottom: 2px;">-</td></tr>
+                                    <tr><td style="color: #64748b; padding-bottom: 2px;">聯絡電話：</td><td id="prevClientPhone" style="color: #334155; padding-bottom: 2px;">-</td></tr>
+                                    <tr><td style="color: #64748b; padding-bottom: 2px;">Email：</td><td id="prevClientEmail" style="color: #334155; padding-bottom: 2px;">-</td></tr>
+                                </table>
+                            </td>
+                            <!-- 右側：單據資料與負責人 (獨立圓角框設計) -->
+                            <td style="width: 45%; vertical-align: top; padding-top: 10px;">
+                                <div style="background-color: #f8fafc; padding: 12px; border-radius: 6px; border: 1px solid #e2e8f0;">
+                                    <table style="width: 100%; border-collapse: collapse; font-size: 12.5px;">
+                                        <tr><td style="width: 75px; color: #64748b; padding-bottom: 2px;">報價單號：</td><td style="padding-bottom: 2px;"><strong id="prevQuoteNo" style="color: #1e3a8a;"></strong></td></tr>
+                                        <tr><td style="color: #64748b; padding-bottom: 8px;">報價日期：</td><td id="prevQuoteDate" style="color: #334155; padding-bottom: 8px;"></td></tr>
+                                        
+                                        <!-- 專案負責人分隔線 -->
+                                        <tr><td colspan="2" style="border-top: 1px dashed #cbd5e1; padding-top: 8px; padding-bottom: 6px;">
+                                            <span style="color: #f59e0b; font-weight: bold; font-size: 11.5px; letter-spacing: 1px;">專案負責人 REPRESENTATIVE</span>
+                                        </td></tr>
+                                        
+                                        <tr><td style="color: #64748b; padding-bottom: 2px;">姓名職稱：</td><td style="padding-bottom: 2px;"><strong id="prevRepName" style="color: #1e293b;"></strong> <span id="prevRepTitle" style="font-size: 11.5px; color: #64748b; margin-left: 4px;"></span></td></tr>
+                                        <tr><td style="color: #64748b; padding-bottom: 2px;">聯絡電話：</td><td id="prevRepPhone" style="color: #334155; padding-bottom: 2px;"></td></tr>
+                                        <tr><td style="color: #64748b;">Email：</td><td id="prevRepEmail" style="color: #334155;"></td></tr>
+                                    </table>
+                                </div>
+                            </td>
+                        </tr>
+                    </table>
+
+                    <!-- 預覽：報價明細表格 -->
+                    <table style="width: 100%; border-collapse: collapse; margin-bottom: 15px; font-size: 13.5px;">
+                        <thead>
+                            <tr style="background-color: #1e3a8a; color: white;">
+                                <th style="border: 1px solid #94a3b8; padding: 6px 8px; text-align: center; width: 8%;">項次</th>
+                                <th style="border: 1px solid #94a3b8; padding: 6px 8px; text-align: left; width: 44%;">項目說明</th>
+                                <th style="border: 1px solid #94a3b8; padding: 6px 8px; text-align: center; width: 10%;">數量</th>
+                                <th style="border: 1px solid #94a3b8; padding: 6px 8px; text-align: right; width: 18%;">單價 (NT$)</th>
+                                <th style="border: 1px solid #94a3b8; padding: 6px 8px; text-align: right; width: 20%;">金額 (NT$)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="prevItemsBody">
+                            <!-- 預覽項目動態生成 -->
+                        </tbody>
+                        <!-- 財務總計計算區 -->
+                        <tfoot style="background-color: #f8fafc;">
+                            <tr>
+                                <td colspan="4" style="border: 1px solid #ccc; border-bottom: none; padding: 6px 8px; text-align: right; font-weight: bold; color: #555;">合計金額 (Subtotal)：</td>
+                                <td style="border: 1px solid #ccc; border-bottom: none; padding: 6px 8px; text-align: right;" id="prevSubtotal">NT$ 0</td>
+                            </tr>
+                            <tr>
+                                <td colspan="4" style="border: 1px solid #ccc; border-top: none; border-bottom: none; padding: 6px 8px; text-align: right; font-weight: bold; color: #555;">特別金額 (加給/折扣)：</td>
+                                <td style="border: 1px solid #ccc; border-top: none; border-bottom: none; padding: 6px 8px; text-align: right; color: #ea580c;" id="prevSpecialAmount">NT$ 0</td>
+                            </tr>
+                            <tr id="prevTaxRow">
+                                <td colspan="4" style="border: 1px solid #ccc; border-top: none; border-bottom: none; padding: 6px 8px; text-align: right; font-weight: bold; color: #555;">營業稅 (Tax 5%)：</td>
+                                <td style="border: 1px solid #ccc; border-top: none; border-bottom: none; padding: 6px 8px; text-align: right;" id="prevTaxAmount">NT$ 0</td>
+                            </tr>
+                            <tr>
+                                <td colspan="4" style="border: 1px solid #ccc; padding: 8px 8px; text-align: right; font-weight: bold; font-size: 14px;">總計金額 (Grand Total)：</td>
+                                <td style="border: 1px solid #ccc; padding: 8px 8px; text-align: right; font-weight: bold; font-size: 16px; color: #1e3a8a; border-top: 2px solid #1e3a8a;" id="prevGrandTotal">NT$ 0</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+
+                    <!-- 預覽：備註 -->
+                    <div style="margin-bottom: 20px;">
+                        <h3 style="font-size: 14px; font-weight: bold; margin-bottom: 6px; border-left: 4px solid #f59e0b; padding-left: 8px; color: #333;">交易條件與備註</h3>
+                        <p id="prevTerms" style="font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; color: #444; margin: 0; padding-left: 12px;"></p>
+                    </div>
+
+                    <!-- 預覽：雙方簽章欄位 -->
+                    <table style="width: 100%; border-collapse: collapse; margin-top: 15px; page-break-inside: avoid;">
+                        <tr>
+                            <td style="width: 50%; padding: 15px; border: 1px solid #e2e8f0; vertical-align: top; height: 90px;">
+                                <div style="font-size: 13px; font-weight: bold; color: #555; margin-bottom: 25px;">提案報價方簽章 (Quoter)</div>
+                                <div style="border-bottom: 1px solid #94a3b8; width: 80%; margin: 0 auto;"></div>
+                                <div style="text-align: center; font-size: 11px; color: #64748b; margin-top: 4px;">授權代表簽名/蓋章</div>
+                            </td>
+                            <td style="width: 50%; padding: 15px; border: 1px solid #e2e8f0; vertical-align: top; height: 90px; background-color: #f8fafc;">
+                                <div style="font-size: 13px; font-weight: bold; color: #1e3a8a; margin-bottom: 25px;">客戶確認簽章 (Client Acceptance)</div>
+                                <div style="border-bottom: 1px solid #94a3b8; width: 80%; margin: 0 auto;"></div>
+                                <div style="text-align: center; font-size: 11px; color: #64748b; margin-top: 4px;">請簽名/蓋章後回傳以確認報價</div>
+                            </td>
+                        </tr>
+                    </table>
+
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 底部版權 -->
+    <footer class="bg-slate-900 text-slate-400 py-6 text-center text-sm mt-auto border-t border-slate-800">
+        <p>© 2026 TONY STUDIO. 本系統介面與架構由 TONY STUDIO 楊文澤顧問設計規劃. All Rights Reserved.</p>
+    </footer>
+
+    <!-- JavaScript 邏輯區 -->
+    <script>
+        // 狀態管理
+        let appState = {
+            apiKey: '',
+            items: [
+                { id: Date.now(), name: '生成式 AI 企業內訓實戰工作坊 (12小時)', qty: 1, price: 60000 }
+            ]
+        };
+
+        // 初始化
+        window.onload = () => {
+            // 預設日期為今天
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('quoteDate').value = today;
+            
+            renderItemsForm();
+            updatePreview();
+        };
+
+        // Modal 控制
+        function toggleBioModal(show) {
+            const modal = document.getElementById('bioModal');
+            const content = document.getElementById('bioModalContent');
+            if (show) {
+                modal.classList.remove('hidden');
+                // 微小延遲以觸發過渡動畫
+                setTimeout(() => {
+                    modal.classList.remove('opacity-0');
+                    content.classList.remove('scale-95');
+                }, 10);
+            } else {
+                modal.classList.add('opacity-0');
+                content.classList.add('scale-95');
+                setTimeout(() => {
+                    modal.classList.add('hidden');
+                }, 300);
+            }
+        }
+
+        // 點擊 Modal 背景關閉
+        document.getElementById('bioModal').addEventListener('click', function(e) {
+            if (e.target === this) {
+                toggleBioModal(false);
+            }
+        });
+        document.getElementById('historyModal').addEventListener('click', function(e) {
+            if (e.target === this) {
+                toggleHistoryModal(false);
+            }
+        });
+
+        // 提示訊息
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            const toastMsg = document.getElementById('toastMsg');
+            const icon = toast.querySelector('i');
+            
+            toastMsg.textContent = message;
+            if(type === 'error') {
+                toast.classList.replace('bg-green-500', 'bg-red-500');
+                icon.className = 'fa-solid fa-circle-exclamation';
+            } else {
+                toast.classList.replace('bg-red-500', 'bg-green-500');
+                icon.className = 'fa-solid fa-circle-check';
+            }
+            toast.classList.remove('translate-x-full');
+            setTimeout(() => {
+                toast.classList.add('translate-x-full');
+            }, 3000);
+        }
+
+        // 金鑰管理
+        function saveApiKey() {
+            const key = document.getElementById('apiKeyInput').value.trim();
+            if (key) {
+                appState.apiKey = key;
+                document.getElementById('apiKeyInput').value = '';
+                document.getElementById('apiKeyInput').placeholder = '已儲存金鑰 (安全隱藏)';
+                showToast('API Key 暫存成功，可開始使用 AI 功能！');
+            } else {
+                showToast('請輸入有效的 API Key', 'error');
+            }
+        }
+
+        // 格式化貨幣
+        function formatCurrency(num) {
+            return new Intl.NumberFormat('zh-TW').format(num);
+        }
+
+        // 新增項目
+        function addItem() {
+            appState.items.push({ id: Date.now(), name: '', qty: 1, price: 0 });
+            renderItemsForm();
+            updatePreview();
+        }
+
+        // 刪除項目
+        function removeItem(id) {
+            if(appState.items.length <= 1) {
+                showToast('報價單至少需保留一個項目', 'error');
+                return;
+            }
+            appState.items = appState.items.filter(item => item.id !== id);
+            renderItemsForm();
+            updatePreview();
+        }
+
+        // 監聽項目表單輸入
+        function handleItemInput(id, field, value) {
+            const itemIndex = appState.items.findIndex(item => item.id === id);
+            if(itemIndex > -1) {
+                if(field === 'qty' || field === 'price') {
+                    appState.items[itemIndex][field] = Number(value) || 0;
+                } else {
+                    appState.items[itemIndex][field] = value;
+                }
+                updatePreview();
+            }
+        }
+
+        // 渲染左側表單項目
+        function renderItemsForm() {
+            const container = document.getElementById('itemsContainer');
+            container.innerHTML = '';
+
+            appState.items.forEach((item, index) => {
+                const itemDiv = document.createElement('div');
+                itemDiv.className = 'bg-slate-50 border border-slate-200 p-3 rounded-lg relative flex flex-col md:flex-row gap-3';
+                itemDiv.innerHTML = `
+                    <div class="absolute -top-2 -left-3 bg-slate-300 text-slate-700 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold border border-white">
+                        ${index + 1}
+                    </div>
+                    <div class="flex-grow space-y-2 w-full">
+                        <div>
+                            <input type="text" placeholder="項目名稱/說明" value="${item.name}" 
+                                oninput="handleItemInput(${item.id}, 'name', this.value)"
+                                class="w-full border border-slate-300 rounded p-1.5 text-sm focus:ring-2 focus:ring-primary focus:border-transparent">
+                        </div>
+                        <div class="flex gap-2">
+                            <div class="w-1/3">
+                                <label class="text-[10px] text-slate-500 mb-0.5 block">數量</label>
+                                <input type="number" min="1" value="${item.qty}" 
+                                    oninput="handleItemInput(${item.id}, 'qty', this.value)"
+                                    class="w-full border border-slate-300 rounded p-1.5 text-sm focus:ring-2 focus:ring-primary focus:border-transparent">
+                            </div>
+                            <div class="w-2/3">
+                                <label class="text-[10px] text-slate-500 mb-0.5 block">單價 (NT$)</label>
+                                <input type="number" min="0" value="${item.price}" 
+                                    oninput="handleItemInput(${item.id}, 'price', this.value)"
+                                    class="w-full border border-slate-300 rounded p-1.5 text-sm focus:ring-2 focus:ring-primary focus:border-transparent">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-center">
+                        <button onclick="removeItem(${item.id})" class="text-slate-400 hover:text-red-600 p-1.5 rounded transition" title="刪除此列">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </div>
+                `;
+                container.appendChild(itemDiv);
+            });
+        }
+
+        // 取得輸入值並預設文字 (加入防呆機制)
+        function getVal(id, fallback) {
+            const el = document.getElementById(id);
+            if (!el) return fallback; // 如果找不到元素，直接回傳預設值避免報錯
+            const val = el.value.trim();
+            return val ? val : fallback;
+        }
+
+        // 安全設定元素的 textContent，避免找不到 DOM 報錯
+        function setElText(id, text) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.textContent = text;
+            }
+        }
+
+        // 更新右側預覽畫面
+        function updatePreview() {
+            // 我方資訊
+            setElText('prevMyCompany', getVal('myCompany', 'TONY STUDIO'));
+            setElText('prevMySlogan', getVal('mySlogan', ''));
+            setElText('prevMyContact', getVal('myContact', ''));
+            
+            const logoUrl = getVal('myLogoUrl', '');
+            const logoEl = document.getElementById('prevMyLogo');
+            if (logoEl) {
+                logoEl.src = logoUrl;
+                logoEl.style.display = logoUrl ? 'inline-block' : 'none';
+            }
+
+            // 單據資訊與業務負責人
+            setElText('prevQuoteNo', getVal('quoteNo', '-'));
+            setElText('prevQuoteDate', getVal('quoteDate', '-'));
+            setElText('prevProjectName', getVal('projectName', '尚未輸入'));
+            
+            setElText('prevRepName', getVal('repName', '尚未輸入'));
+            setElText('prevRepTitle', getVal('repTitle', ''));
+            setElText('prevRepPhone', getVal('repPhone', ''));
+            setElText('prevRepEmail', getVal('repEmail', ''));
+            
+            // 客戶資料
+            setElText('prevClientName', getVal('clientName', '尚未輸入'));
+            setElText('prevClientTaxId', getVal('clientTaxId', '-'));
+            setElText('prevClientAddress', getVal('clientAddress', '-'));
+            setElText('prevClientContact', getVal('clientContact', '-'));
+            setElText('prevClientPhone', getVal('clientPhone', '-'));
+            setElText('prevClientEmail', getVal('clientEmail', '-'));
+
+            // 備註條款
+            setElText('prevTerms', getVal('terms', ''));
+
+            // 報價明細表格更新
+            const tbody = document.getElementById('prevItemsBody');
+            if (tbody) {
+                tbody.innerHTML = '';
+                let subtotal = 0;
+
+                appState.items.forEach((item, index) => {
+                    const rowAmount = item.qty * item.price;
+                    subtotal += rowAmount;
+
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td style="border: 1px solid #e2e8f0; padding: 6px 8px; text-align: center;">${index + 1}</td>
+                        <td style="border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left;">${item.name}</td>
+                        <td style="border: 1px solid #e2e8f0; padding: 6px 8px; text-align: center;">${item.qty}</td>
+                        <td style="border: 1px solid #e2e8f0; padding: 6px 8px; text-align: right;">${formatCurrency(item.price)}</td>
+                        <td style="border: 1px solid #e2e8f0; padding: 6px 8px; text-align: right;">${formatCurrency(rowAmount)}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+
+                // 財務計算邏輯
+                const specialAmount = Number(getVal('specialAmount', 0));
+                const includeTaxEl = document.getElementById('includeTax');
+                const isIncludeTax = includeTaxEl ? includeTaxEl.checked : true;
+                
+                // 稅前金額 (小計 + 特別金額)
+                const preTaxTotal = subtotal + specialAmount;
+                
+                // 稅金 (如果有勾選)
+                const taxAmount = isIncludeTax ? Math.round(preTaxTotal * 0.05) : 0;
+                
+                // 總計
+                const grandTotal = preTaxTotal + taxAmount;
+
+                // 更新預覽區金額顯示
+                setElText('prevSubtotal', `NT$ ${formatCurrency(subtotal)}`);
+                
+                // 特別金額顯示邏輯 (如果是正數顯示 +，負數顯示 -)
+                const specialDisplay = specialAmount > 0 ? `+ NT$ ${formatCurrency(specialAmount)}` : (specialAmount < 0 ? `- NT$ ${formatCurrency(Math.abs(specialAmount))}` : `NT$ 0`);
+                setElText('prevSpecialAmount', specialDisplay);
+                
+                // 控制稅金列顯示與數值
+                const taxRow = document.getElementById('prevTaxRow');
+                if (taxRow) {
+                    if(isIncludeTax) {
+                        taxRow.style.display = 'table-row';
+                        setElText('prevTaxAmount', `NT$ ${formatCurrency(taxAmount)}`);
+                    } else {
+                        taxRow.style.display = 'none';
+                    }
+                }
+
+                setElText('prevGrandTotal', `NT$ ${formatCurrency(grandTotal)}`);
+            }
+        }
+
+        // 呼叫 Gemini API 智能生成報價明細
+        async function generateAIItems() {
+            if (!appState.apiKey) {
+                showToast('請先於頁面頂端輸入並儲存 Gemini API Key', 'error');
+                return;
+            }
+
+            const promptInput = document.getElementById('aiPrompt').value.trim();
+            if (!promptInput) {
+                showToast('請輸入您的專案需求或修正指令', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('aiBtn');
+            const originalBtnText = btn.innerHTML;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 努力思考中...`;
+            btn.disabled = true;
+
+            try {
+                // 取得當前的明細狀態，讓 AI 具備「上下文記憶」
+                const currentItemsStr = JSON.stringify(appState.items);
+
+                // 系統提示詞：強制回傳 JSON 格式，並賦予修改現有清單的能力
+                const systemInstruction = `
+                你是一位專業的 IT 與企業服務報價總監。
+                請根據使用者的專案描述或「修正指令」，規劃或調整一份符合台灣市場行情的報價單項目清單。
+                請務必只回傳純 JSON 陣列格式，絕對不要加上任何 markdown 標籤（如 \`\`\`json ）。
+                資料結構範例：
+                [
+                    {"name": "講師鐘點費 (高階 AI 實戰班)", "qty": 12, "price": 6000},
+                    {"name": "教材設計與授權費", "qty": 1, "price": 15000}
+                ]
+                確保每個項目的 name 為清晰的字串, qty 為數字, price 為合理行情的台幣數字。
+
+                【非常重要：當前報價單的現有明細】
+                ${currentItemsStr}
+
+                【任務規則】
+                1. 若使用者的指令是「全新專案需求」，請忽略上述現有明細，直接產出全新的 JSON 陣列。
+                2. 若使用者的指令是「修改/追加/刪除/打折」（例如：新增交通費、刪掉某項目、把總價壓低、把某項打九折等），請【基於上述現有明細進行運算修改】，並回傳【包含未修改項目與已修改項目】的「完整」最新 JSON 陣列。
+                `;
+
+                // 更新為正式版 gemini-2.5-flash 模型
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${appState.apiKey}`;
+                
+                const payload = {
+                    contents: [{ parts: [{ text: promptInput }] }],
+                    systemInstruction: { parts: [{ text: systemInstruction }] },
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        temperature: 0.2
+                    }
+                };
+
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    // 擷取 API 實際回傳的錯誤訊息以便精準除錯
+                    const errorData = await response.json().catch(() => ({}));
+                    const apiErrorMsg = errorData.error?.message || `狀態碼: ${response.status}`;
+                    throw new Error(`API 請求失敗: ${apiErrorMsg}`);
+                }
+
+                const data = await response.json();
+                const aiResultText = data.candidates[0].content.parts[0].text;
+                
+                const aiItems = JSON.parse(aiResultText);
+                
+                if(Array.isArray(aiItems) && aiItems.length > 0) {
+                    // 更新狀態
+                    appState.items = aiItems.map(item => ({
+                        id: Date.now() + Math.random(),
+                        name: item.name || '系統生成項目',
+                        qty: Number(item.qty) || 1,
+                        price: Number(item.price) || 0
+                    }));
+                    
+                    renderItemsForm();
+                    updatePreview();
+                    showToast('AI 已成功為您草擬報價明細！');
+                    document.getElementById('aiPrompt').value = ''; 
+                } else {
+                    throw new Error("回傳的 JSON 格式非預期陣列");
+                }
+
+            } catch (error) {
+                console.error("AI 生成錯誤:", error);
+                // 將詳細錯誤訊息顯示給 TONY 老師，如果是 API Key 問題會直接看出來
+                showToast(`生成失敗: ${error.message.substring(0, 50)}`, 'error');
+            } finally {
+                btn.innerHTML = originalBtnText;
+                btn.disabled = false;
+            }
+        }
+
+        // 新增：匯出為 PDF 文件 (.pdf) - 完美保真
+        function exportToPDF() {
+            const clientName = document.getElementById('clientName').value || '客戶';
+            const filename = `報價單_${clientName}.pdf`;
+            const element = document.getElementById('preview-content');
+            
+            showToast('PDF 檔案運算生成中，請稍候...');
+            
+            const opt = {
+                margin:       [0, 0, 0, 0], // 設定為 0，因為我們在 CSS a4-preview 已經設定了 padding
+                filename:     filename,
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2, useCORS: true, letterRendering: true, scrollY: 0 }, // 加入 scrollY: 0 確保從絕對頂端截圖
+                jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
+                pagebreak:    { mode: 'avoid-all' } // 強制引擎避免任何預期外的元素換頁
+            };
+
+            // 使用 html2pdf 生成
+            html2pdf().set(opt).from(element).save().then(() => {
+                showToast('PDF 檔案匯出成功！');
+            }).catch(err => {
+                console.error('PDF Error:', err);
+                showToast('PDF 匯出發生錯誤', 'error');
+            });
+        }
+
+        // 優化：匯出為 Word 文件 (.doc) - 加入微軟專屬版面設定
+        function exportToWord() {
+            // 建構符合 MS Word 相容格式的 HTML
+            const preHtml = `
+            <html xmlns:o='urn:schemas-microsoft-com:office:office' 
+                  xmlns:w='urn:schemas-microsoft-com:office:word' 
+                  xmlns='http://www.w3.org/TR/REC-html40'>
+            <head>
+                <meta charset='utf-8'>
+                <title>報價單匯出</title>
+                <!-- 針對 Word 的進階排版樣式與 A4 分頁設定 -->
+                <style>
+                    @page WordSection1 {
+                        size: 595.3pt 841.9pt; /* A4 size */
+                        margin: 36.0pt 36.0pt 36.0pt 36.0pt; /* Margins */
+                        mso-header-margin: 35.4pt;
+                        mso-footer-margin: 35.4pt;
+                        mso-paper-source: 0;
+                    }
+                    div.WordSection1 { page: WordSection1; }
+                    body { font-family: 'Microsoft JhengHei', 'PingFang TC', Arial, sans-serif; }
+                    table { mso-table-lspace:0pt; mso-table-rspace:0pt; border-collapse: collapse; width: 100%; }
+                    td, th { padding: 4px; }
+                </style>
+            </head>
+            <body>
+                <div class="WordSection1">
+            `;
+            const postHtml = "</div></body></html>";
+            
+            // 抓取預覽區 HTML 內容
+            const previewElement = document.getElementById('preview-content');
+            let contentHtml = previewElement.innerHTML;
+
+            const finalHtml = preHtml + contentHtml + postHtml;
+
+            // 轉換為 Blob 物件
+            const blob = new Blob(['\ufeff', finalHtml], {
+                type: 'application/msword'
+            });
+
+            const url = URL.createObjectURL(blob);
+            const downloadLink = document.createElement("a");
+            
+            const clientName = document.getElementById('clientName').value || '客戶';
+            const filename = `報價單_${clientName}.doc`;
+            
+            downloadLink.href = url;
+            downloadLink.download = filename;
+            
+            document.body.appendChild(downloadLink);
+            downloadLink.click();
+            document.body.removeChild(downloadLink);
+            
+            showToast('Word 檔案下載處理中...');
+        }
+
+        // --- 本地端儲存 (Local Storage) 功能區塊 ---
+
+        // 收集表單所有資料
+        function gatherFormData() {
+            const includeTaxEl = document.getElementById('includeTax');
+            return {
+                myCompany: getVal('myCompany', ''),
+                mySlogan: getVal('mySlogan', ''),
+                myContact: getVal('myContact', ''),
+                myLogoUrl: getVal('myLogoUrl', ''),
+                projectName: getVal('projectName', ''),
+                quoteNo: getVal('quoteNo', ''),
+                quoteDate: getVal('quoteDate', ''),
+                clientName: getVal('clientName', ''),
+                clientTaxId: getVal('clientTaxId', ''),
+                clientAddress: getVal('clientAddress', ''),
+                clientContact: getVal('clientContact', ''),
+                clientPhone: getVal('clientPhone', ''),
+                clientEmail: getVal('clientEmail', ''),
+                repName: getVal('repName', ''),
+                repTitle: getVal('repTitle', ''),
+                repPhone: getVal('repPhone', ''),
+                repEmail: getVal('repEmail', ''),
+                specialAmount: getVal('specialAmount', 0),
+                includeTax: includeTaxEl ? includeTaxEl.checked : true,
+                terms: getVal('terms', ''),
+                items: JSON.parse(JSON.stringify(appState.items)), // 深度拷貝陣列
+                savedAt: new Date().getTime() // 紀錄儲存時間點
+            };
+        }
+
+        // 儲存至 Local Storage
+        function saveQuoteLocally() {
+            const data = gatherFormData();
+            if (!data.quoteNo) {
+                showToast('請輸入「報價單號」作為儲存的唯一識別', 'error');
+                return;
+            }
+
+            let savedQuotes = JSON.parse(localStorage.getItem('tonyQuotes') || '[]');
+            const existingIndex = savedQuotes.findIndex(q => q.quoteNo === data.quoteNo);
+            
+            if (existingIndex > -1) {
+                // 單號已存在，執行更新
+                savedQuotes[existingIndex] = data;
+                showToast(`報價單 ${data.quoteNo} 已覆蓋更新！`);
+            } else {
+                // 單號不存在，執行新增
+                savedQuotes.push(data);
+                showToast('報價單已成功儲存至瀏覽器！');
+            }
+            
+            // 依照儲存時間排序 (最新的在最上面)
+            savedQuotes.sort((a, b) => b.savedAt - a.savedAt);
+            localStorage.setItem('tonyQuotes', JSON.stringify(savedQuotes));
+        }
+
+        // 控制歷史紀錄 Modal
+        function toggleHistoryModal(show) {
+            const modal = document.getElementById('historyModal');
+            const content = document.getElementById('historyModalContent');
+            if (show) {
+                renderHistoryList(); // 展開前先讀取最新資料並渲染列表
+                modal.classList.remove('hidden');
+                setTimeout(() => {
+                    modal.classList.remove('opacity-0');
+                    content.classList.remove('scale-95');
+                }, 10);
+            } else {
+                modal.classList.add('opacity-0');
+                content.classList.add('scale-95');
+                setTimeout(() => {
+                    modal.classList.add('hidden');
+                }, 300);
+            }
+        }
+
+        // 渲染歷史紀錄列表
+        function renderHistoryList() {
+            const container = document.getElementById('historyList');
+            const savedQuotes = JSON.parse(localStorage.getItem('tonyQuotes') || '[]');
+            
+            if (savedQuotes.length === 0) {
+                container.innerHTML = '<div class="text-center py-12 text-slate-400"><i class="fa-solid fa-box-open text-5xl mb-4"></i><p>目前還沒有任何儲存的報價單紀錄喔！</p></div>';
+                return;
+            }
+
+            container.innerHTML = savedQuotes.map(quote => `
+                <div class="bg-white border border-slate-200 p-4 rounded-xl shadow-sm flex flex-col md:flex-row justify-between items-center gap-4 hover:border-primary hover:shadow-md transition duration-200">
+                    <div class="flex-grow w-full md:w-auto">
+                        <div class="flex items-center gap-3 mb-1">
+                            <span class="bg-blue-100 text-blue-800 text-xs font-bold px-2.5 py-1 rounded border border-blue-200">${quote.quoteNo}</span>
+                            <span class="text-xs text-slate-500 font-medium"><i class="fa-regular fa-calendar mr-1"></i>${quote.quoteDate || '無日期'}</span>
+                        </div>
+                        <h4 class="font-bold text-slate-800 text-lg mt-1">${quote.projectName || '未命名專案'}</h4>
+                        <p class="text-sm text-slate-600 mt-1"><i class="fa-solid fa-building-user mr-1 text-slate-400"></i> 客戶：${quote.clientName || '未填寫'}</p>
+                    </div>
+                    <div class="flex items-center gap-2 w-full md:w-auto justify-end border-t md:border-t-0 pt-3 md:pt-0 mt-2 md:mt-0">
+                        <button onclick="loadQuote('${quote.quoteNo}')" class="bg-primary hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition flex items-center gap-2">
+                            <i class="fa-solid fa-file-import"></i> 載入
+                        </button>
+                        <button onclick="deleteQuote('${quote.quoteNo}')" class="bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 px-3 py-2 rounded-lg text-sm font-medium transition" title="刪除此紀錄">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // 載入歷史報價單至編輯器
+        function loadQuote(quoteNo) {
+            const savedQuotes = JSON.parse(localStorage.getItem('tonyQuotes') || '[]');
+            const quote = savedQuotes.find(q => q.quoteNo === quoteNo);
+            
+            if (quote) {
+                // 逐一將資料填回表單
+                if (document.getElementById('myCompany')) document.getElementById('myCompany').value = quote.myCompany || '';
+                if (document.getElementById('mySlogan')) document.getElementById('mySlogan').value = quote.mySlogan || '';
+                if (document.getElementById('myContact')) document.getElementById('myContact').value = quote.myContact || '';
+                if (document.getElementById('myLogoUrl')) document.getElementById('myLogoUrl').value = quote.myLogoUrl || '';
+                if (document.getElementById('projectName')) document.getElementById('projectName').value = quote.projectName || '';
+                if (document.getElementById('quoteNo')) document.getElementById('quoteNo').value = quote.quoteNo || '';
+                if (document.getElementById('quoteDate')) document.getElementById('quoteDate').value = quote.quoteDate || '';
+                if (document.getElementById('clientName')) document.getElementById('clientName').value = quote.clientName || '';
+                if (document.getElementById('clientTaxId')) document.getElementById('clientTaxId').value = quote.clientTaxId || '';
+                if (document.getElementById('clientAddress')) document.getElementById('clientAddress').value = quote.clientAddress || '';
+                if (document.getElementById('clientContact')) document.getElementById('clientContact').value = quote.clientContact || '';
+                if (document.getElementById('clientPhone')) document.getElementById('clientPhone').value = quote.clientPhone || '';
+                if (document.getElementById('clientEmail')) document.getElementById('clientEmail').value = quote.clientEmail || '';
+                if (document.getElementById('repName')) document.getElementById('repName').value = quote.repName || '';
+                if (document.getElementById('repTitle')) document.getElementById('repTitle').value = quote.repTitle || '';
+                if (document.getElementById('repPhone')) document.getElementById('repPhone').value = quote.repPhone || '';
+                if (document.getElementById('repEmail')) document.getElementById('repEmail').value = quote.repEmail || '';
+                if (document.getElementById('specialAmount')) document.getElementById('specialAmount').value = quote.specialAmount || 0;
+                if (document.getElementById('includeTax')) document.getElementById('includeTax').checked = quote.includeTax !== false; // 沒存到預設為 true
+                if (document.getElementById('terms')) document.getElementById('terms').value = quote.terms || '';
+                
+                // 載入明細並全面更新畫面狀態
+                appState.items = quote.items || [];
+                renderItemsForm();
+                updatePreview();
+                
+                toggleHistoryModal(false);
+                showToast(`已成功載入報價單 ${quoteNo}`);
+            }
+        }
+
+        // 刪除歷史報價單
+        function deleteQuote(quoteNo) {
+            // 使用瀏覽器原生確認框作防呆提示
+            if (confirm(`確定要刪除報價單 [ ${quoteNo} ] 嗎？\n\n注意：此操作無法還原。`)) {
+                let savedQuotes = JSON.parse(localStorage.getItem('tonyQuotes') || '[]');
+                // 過濾掉被選中的單號
+                savedQuotes = savedQuotes.filter(q => q.quoteNo !== quoteNo);
+                localStorage.setItem('tonyQuotes', JSON.stringify(savedQuotes));
+                
+                // 即時重新渲染列表
+                renderHistoryList(); 
+                showToast('報價單紀錄已刪除');
+            }
+        }
+    </script>
+</body>
+</html>
